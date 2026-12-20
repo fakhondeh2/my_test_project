@@ -1,0 +1,4 @@
+Django>=5.1
+python-dotenv
+djangorestframework
+psycopg2-binary
