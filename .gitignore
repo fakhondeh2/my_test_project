@@ -1,0 +1,13 @@
+git-lab/.env
+git-lab/logs/
+*.log
+git-lab/tasks/
+git-lab/nude_modules/
+*__pycache__
+*.db
+*.idea
+.sqlite3
+**/migrations/*
+!*/migrations/__init__.py
+venv/
+models_backup.py
