@@ -1,0 +1,108 @@
+# Ai_file.txt — project handoff file (AI context)
+
+> Purpose: paste this file to any AI assistant (Claude / ChatGPT) at the start of a chat so it knows the project, the rules, how I want to work, and exactly where we stopped.
+> Update the "Progress" section after every finished step.
+> Do NOT put passwords in this file. Secrets live only in `.env` (not committed).
+
+---
+
+## 1. Who I am and how I want to work
+
+- I know Python and Django basics; I'm learning to build a real Django project.
+- Talk to me in **Persian**. Code, variable names, Django terms stay in **English**.
+- I have about **20 hours** total. Move fast, but I must **understand every piece of code**.
+- I don't want to type every line: give complete code for one function/class/file, tell me **where it goes**, explain what it does, important lines, and how it connects to the rest.
+- Give **one logical task per message** (general but simple), then wait for my test results/feedback. Never dump the whole project.
+- Keep it simple: plain Django ORM, no Redis/caching, no extra libraries without a strong reason, no unnecessary abstractions or design patterns.
+- If something is complex, explain it. If I'm wrong, say so clearly. Don't silently change business rules.
+- Backend only (no frontend unless I ask). Do not push to GitHub for me; I paste code myself.
+
+## 2. Project
+
+- Team project. My part: **cart, checkout/order, payment relationship** backend.
+- Teacher requirement: use **DRF (Django REST Framework)**.
+- Reference repo (built earlier with AI, used ONLY as a structure/pattern guide): https://github.com/fakhondeh2/the-project-from-kar-grouh-
+- Working repo (building from scratch): https://github.com/fakhondeh2/my_test_project.git
+- Goal: same structure as the reference repo, but written step by step by me.
+
+### Reference structure (what to imitate)
+Apps: `catalog <- cart <- orders <- payments` (each app only imports from earlier ones).
+Each app has: `models.py`, `exceptions.py`, `selectors.py` (read queries), `services.py` (write logic, transactions), `admin.py`. DRF layer (`serializers.py`, `views.py`, `urls.py`) does NOT exist in the reference; we add it. Views only call services/selectors and translate domain exceptions into HTTP responses.
+
+Reference models: `Product`; `Cart` (user OR guest_token, status active/converted/merged/abandoned, merged_into) + `CartItem` (unique cart+product, quantity>0); `Order` (user, source_cart, status, total_amount) + `OrderItem` (product_name, quantity, unit_price snapshot); `Payment` (order, provider, amount, status).
+Reference service names: `add_item`, `update_cart_item_quantity`, `remove_item`, `get_and_clean_cart`, `merge_guest_cart_into_user_cart`, `mark_cart_converted`, `create_order_from_cart`, `cancel_pending_order`, `finalize_paid_order`, `initiate_payment`, `record_unsuccessful_payment`, `finalize_payment_and_order`.
+
+## 3. Tech decisions (made)
+
+- PostgreSQL (db name `shop_db`, user `postgres`, host localhost, port 5432). Credentials come from `.env` via `python-dotenv`.
+- Django >= 5.1 (needed for `CheckConstraint(condition=...)`), djangorestframework, psycopg2-binary, python-dotenv.
+- Django project package is named `config` (the reference repo had the typo `comfig`).
+- DRF authentication: DRF defaults (Session + Basic). May change later if the teacher asks.
+- Prices: `DecimalField`, never float.
+
+## 4. Business rules (requirements)
+
+### Cart
+1. Guests can have a cart (identified by a `guest_token`).
+2. On login/register, guest cart items move into the user's cart.
+3. Same product in both carts -> quantities are summed.
+4. A user has only one active cart.
+5. Cart is created when the first product is added, not before.
+6. Adding an existing product increases its quantity.
+7. Update quantity and remove item are separate operations.
+
+### Stock
+1. Not enough stock when adding -> do NOT change the cart; return a clear error.
+2. Out-of-stock products are removed from the cart.
+3. Checkout: zero-stock products are removed from the cart. If requested quantity is more than available stock -> **raise an error** (decision on 2026-12-20; the original note said "allow the remaining quantity" — confirm with the team which one they want).
+4. Plain ORM queries only.
+
+### Orders and payments
+1. Only a successful purchase deactivates (status `converted`) and keeps the old cart.
+2. After a successful purchase a new cart is created when the user next adds a product.
+3. Failed/unpaid payments must NOT deactivate the active cart.
+4. Prevent duplicate in-progress orders (simple version: if a pending order exists for the cart, return/reuse it).
+5. Cart uses the CURRENT product price.
+6. Paid order keeps a snapshot of the product price at purchase time.
+
+### Simplifications vs the reference repo (proposed, not yet confirmed by me)
+Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `select_for_update` lock ordering, concurrency tests. Keep the same layering and names.
+
+## 5. Roadmap (check off as we go)
+
+- [x] 0.1 Create venv, install packages, `django-admin startproject config .`
+- [x] 0.2 Postgres connection via `.env`, add `rest_framework` + `catalog` to INSTALLED_APPS
+- [x] 1. `catalog`: `Product` model + admin, migrate, create superuser, test in admin
+- [ ] 2. `cart` basics: `Cart`, `CartItem`, `exceptions.py`, `selectors.py` (get_active_cart, get_cart_items, calculate_cart_total)
+- [ ] 3. `cart/services.py`: `add_item`, `update_cart_item_quantity`, `remove_item` (stock checks)
+- [ ] 4. `cart/services.py`: `get_and_clean_cart` (remove inactive/out-of-stock), `merge_guest_cart_into_user_cart`
+- [ ] 5. Cart API: serializers, views, urls; guest token mechanism; call merge on login/register
+- [ ] 6. `orders`: models, `create_order_from_cart` (snapshot price, no duplicate pending order), cancel
+- [ ] 7. `payments`: model, initiate payment, successful payment (deduct stock, convert cart, order paid), unsuccessful payment (cart stays active)
+- [ ] 8. Orders + payments API
+- [ ] 9. Tests (services first, then API) and final manual test checklist
+
+## 6. Progress (update every session)
+
+- Done: steps 0.1, 0.2, 1 (reported done by me locally; project runs, Product visible in admin).
+- Note: the version of settings.py on GitHub may still be the older SQLite one; my local copy uses PostgreSQL + .env.
+- Current step: **2 — cart basics**.
+- Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (c) how the guest token reaches the API (header vs cookie) — decide at step 5.
+
+## 7. Files that exist so far (in the repo)
+
+```
+Ai_file.txt        this file
+config/            settings.py, urls.py, wsgi.py, asgi.py
+catalog/           models.py (Product), admin.py
+manage.py
+.env.example       template for DB settings (real .env stays local, never committed)
+```
+
+Local-only (not pushed): `.env` (real DB credentials), `venv/`.
+
+## 8. Notes / things to remember
+
+- Create `.env` locally by copying `.env.example` and filling in `DB_PASSWORD`. Make sure `.env` is listed in `.gitignore`.
+- `.gitignore` currently ignores `**/migrations/*` (except `__init__.py`). For a team project migrations are normally committed — decide with the team before the cart/orders apps get their migrations.
+- Open question list is in section 6.
