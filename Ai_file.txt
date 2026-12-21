@@ -79,17 +79,21 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 - [x] 5. Cart API: serializers, views, urls; guest token mechanism; call merge on login/register
 - [x] 6. `orders`: models, `create_order_from_cart` (snapshot price, no duplicate pending order), cancel
 - [x] 7. `payments`: model, initiate payment, successful payment (deduct stock, convert cart, order paid), unsuccessful payment (cart stays active)
-- [ ] 8. (NEXT) Orders + payments API
-- [ ] 9. Tests (services first, then API) and final manual test checklist
+- [x] 8. Orders + payments API
+- [ ] 9. (NEXT) Tests (services first, then API) and final manual test checklist
 
 ## 6. Progress (update every session)
 
 Last updated: 2026-12-21
 
-- Done: project `config`; PostgreSQL settings from `.env`; `catalog.Product`; `cart` fully done (models, exceptions, selectors, services, DRF API, tests, plus `mark_cart_converted`); `orders` service level (Order, OrderItem, create_order_from_cart, cancel_pending_order); **`payments` service level**: `Payment` model (status pending/paid/failed, provider default "fake", amount, failure_reason, paid_at; DB constraint: one pending payment per order), exceptions (`PaymentNotFoundError`, `OrderNotPayableError`, `InvalidPaymentStateError`, `PaymentAmountMismatchError`), selectors (`get_user_payment`, `get_pending_payment_for_order`, `get_payments_for_order`), services (`initiate_payment`, `record_unsuccessful_payment`, `finalize_payment_and_order`), admin, 13 tests. All 52 project tests pass on a temporary SQLite DB.
-- Payment rules implemented: there is NO real gateway; the outcome is announced by calling `finalize_payment_and_order(payment_id, verified_amount)` (success) or `record_unsuccessful_payment(payment_id, reason)` (failure). Success runs in ONE transaction: check amount == payment.amount == order.total_amount, lock products by id and re-check stock (error -> nothing changes), decrement stock, order -> paid, payment -> paid, cart -> converted. Failure/unpaid: order stays pending_payment, cart stays active, stock untouched; user can start a new payment. Calling finalize twice is safe (`already_paid`). The next `add_item` after a purchase creates a new cart.
-- Current step: **8 — Orders + payments API (DRF)**: checkout endpoint, order list/detail, cancel, start payment, simulate payment result (test-only endpoints). Not started. NOTE: owner must run `makemigrations orders payments` + `migrate` locally.
-- Known limitations (deliberate, simple version): no refund handling (if stock vanishes between checkout and payment, payment is not completed and nothing changes); items added to the cart after checkout but before payment are not part of the order, yet the cart is still marked converted; `select_for_update` is only effective on PostgreSQL (SQLite ignores it), so concurrency is untested in the sandbox.
+- Done: project `config`; PostgreSQL settings from `.env`; `catalog.Product`; `cart` (service level + DRF API); `orders` (service level + **API**); `payments` (service level + **API**). All 66 project tests pass on a temporary SQLite DB.
+- API endpoints (all under /api/):
+  - cart: `GET /cart/`, `POST /cart/items/`, `PATCH|DELETE /cart/items/<product_id>/`, `POST /cart/merge/` (guest token in header `X-Guest-Token`).
+  - orders (login required): `POST /orders/` (checkout; 201 new, 200 if the pending order was reused/refreshed), `GET /orders/`, `GET /orders/<id>/`, `POST /orders/<id>/cancel/`.
+  - payments (login required): `POST /orders/<id>/pay/` (start payment), `POST /payments/<id>/simulate/` with body `{"result": "success"}` or `{"result": "failure", "reason": "..."}` — TEST ONLY: returns 404 unless `settings.DEBUG` is True (otherwise any user could mark an order paid for free). Replace it with a real gateway callback in production.
+  - Error codes: 400 bad input / empty cart / wrong amount, 404 not found (also other users' orders/payments), 409 insufficient stock / wrong state.
+- Current step: **9 — final testing**: run the whole suite on PostgreSQL, manual end-to-end test with Postman/curl, review, fix whatever breaks. NOTE: owner must run `makemigrations orders payments` + `migrate` locally.
+- Known limitations (deliberate, simple version): no refund handling; items added to the cart after checkout but before payment are not part of the order, yet the cart is marked converted; `select_for_update` only effective on PostgreSQL (untested concurrency in sandbox); no real payment gateway.
 - Owner's preferences: Persian comments in NEW code (do not rewrite existing English comments); no need to report makemigrations/migrate output; Claude may edit files and push to master directly, then explain everything in detail.
 - Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (d) commit migrations or not (see section 8).
 
@@ -100,8 +104,8 @@ Ai_file.txt        this file
 config/            settings.py, urls.py, wsgi.py, asgi.py
 catalog/           models.py (Product), admin.py
 cart/              models.py (Cart, CartItem), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, tests.py, test_api.py
-orders/            models.py (Order, OrderItem), exceptions.py, selectors.py, services.py, admin.py, tests.py
-payments/          models.py (Payment), exceptions.py, selectors.py, services.py, admin.py, tests.py
+orders/            models.py (Order, OrderItem), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, admin.py, tests.py, test_api.py
+payments/          models.py (Payment), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, admin.py, tests.py, test_api.py
 manage.py
 .env.example       template for DB settings (real .env stays local, never committed)
 ```
