@@ -77,8 +77,8 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 - [x] 3. `cart/services.py`: `add_item`, `update_cart_item_quantity`, `remove_item` (stock checks)
 - [x] 4. `cart/services.py`: `get_and_clean_cart` (remove inactive/out-of-stock), `merge_guest_cart_into_user_cart`
 - [x] 5. Cart API: serializers, views, urls; guest token mechanism; call merge on login/register
-- [ ] 6. (NEXT) `orders`: models, `create_order_from_cart` (snapshot price, no duplicate pending order), cancel
-- [ ] 7. `payments`: model, initiate payment, successful payment (deduct stock, convert cart, order paid), unsuccessful payment (cart stays active)
+- [x] 6. `orders`: models, `create_order_from_cart` (snapshot price, no duplicate pending order), cancel
+- [ ] 7. (NEXT) `payments`: model, initiate payment, successful payment (deduct stock, convert cart, order paid), unsuccessful payment (cart stays active)
 - [ ] 8. Orders + payments API
 - [ ] 9. Tests (services first, then API) and final manual test checklist
 
@@ -86,11 +86,11 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 
 Last updated: 2026-12-21
 
-- Done: project `config`; PostgreSQL settings from `.env`; `catalog.Product`; `cart` app fully done: models, exceptions, selectors, services (add/update/remove/get_and_clean/merge), **DRF API** (serializers.py, views.py, urls.py, included at `api/cart/` in config/urls.py), 29 tests (`cart/tests.py` + `cart/test_api.py`; pass on temporary SQLite; owner confirmed the first 9 on PostgreSQL).
-- Cart API endpoints: `GET /api/cart/` (cleans unavailable items), `POST /api/cart/items/` (add), `PATCH|DELETE /api/cart/items/<product_id>/`, `POST /api/cart/merge/` (login required; guest token in header). Identity: logged-in user wins; otherwise header `X-Guest-Token` (max 64 chars). Error codes: 400 bad input/identity, 404 product/item not found, 409 insufficient stock / cart not active.
-- Current step: **6 — `orders` app**: `Order`, `OrderItem` models; `create_order_from_cart` (snapshot of price, checkout error if quantity > stock, no duplicate pending order); cancel. Not started.
+- Done: project `config`; PostgreSQL settings from `.env`; `catalog.Product`; `cart` fully done (models, exceptions, selectors, services, DRF API, tests); **`orders` app (service level)**: `Order` (status pending_payment/paid/cancelled, source_cart, total_amount, paid_at, cancelled_at; one pending order per cart via DB constraint), `OrderItem` (product_name + unit_price snapshot, `line_total` property), exceptions (`EmptyCartError`, `OrderNotFoundError`, `InvalidOrderStateError`), selectors (`get_user_order`, `get_pending_order_for_cart`, `list_user_orders`, `get_order_items`), services (`create_order_from_cart`, `cancel_pending_order`), admin, 9 tests in `orders/tests.py`. All 38 tests pass on a temporary SQLite DB.
+- Order rules implemented: checkout cleans cart first (unavailable items removed and that removal is kept even if checkout then fails); quantity > stock -> `cart.exceptions.InsufficientStockError` (reused, no new class); stock is NOT decremented and cart is NOT deactivated at checkout; if a pending order already exists for the cart it is refreshed with the current cart content (no second order); price snapshot stays fixed when Product.price changes later.
+- Current step: **7 — `payments` app**: `Payment` model, initiate payment (amount = order.total_amount), successful payment (deduct stock, order -> paid, cart -> converted, all in one transaction), unsuccessful payment (order stays pending, cart stays active). Not started. NOTE: `orders` needs `python manage.py makemigrations orders` + `migrate` on the owner's machine.
 - Owner's preferences: Persian comments in NEW code (do not rewrite existing English comments); no need to report makemigrations/migrate output; Claude may edit files and push to master directly, then explain everything in detail.
-- Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (d) commit migrations or not (see section 8). (c) guest token via header: decided.
+- Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (d) commit migrations or not (see section 8).
 
 ## 7. Files that exist so far (in the repo)
 
@@ -99,6 +99,7 @@ Ai_file.txt        this file
 config/            settings.py, urls.py, wsgi.py, asgi.py
 catalog/           models.py (Product), admin.py
 cart/              models.py (Cart, CartItem), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, tests.py, test_api.py
+orders/            models.py (Order, OrderItem), exceptions.py, selectors.py, services.py, admin.py, tests.py
 manage.py
 .env.example       template for DB settings (real .env stays local, never committed)
 ```
