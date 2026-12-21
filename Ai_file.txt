@@ -34,7 +34,7 @@ Reference service names: `add_item`, `update_cart_item_quantity`, `remove_item`,
 
 ## 3. Tech decisions (made)
 
-- PostgreSQL (db name `shop_db`, user `postgres`, host localhost, port 5432). Credentials come from `.env` via `python-dotenv`.
+- PostgreSQL (db name `my_test_project`, user `postgres`, host localhost, port 5432). Credentials come from `.env` via `python-dotenv`.
 - Django >= 5.1 (needed for `CheckConstraint(condition=...)`), djangorestframework, psycopg2-binary, python-dotenv.
 - Django project package is named `config` (the reference repo had the typo `comfig`).
 - DRF authentication: DRF defaults (Session + Basic). May change later if the teacher asks.
@@ -73,7 +73,7 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 - [x] 0.1 Create venv, install packages, `django-admin startproject config .`
 - [x] 0.2 Postgres connection via `.env`, add `rest_framework` + `catalog` to INSTALLED_APPS
 - [x] 1. `catalog`: `Product` model + admin, migrate, create superuser, test in admin
-- [ ] 2. `cart` basics: `Cart`, `CartItem`, `exceptions.py`, `selectors.py` (get_active_cart, get_cart_items, calculate_cart_total)
+- [ ] 2. (NEXT) `cart` basics: `Cart`, `CartItem`, `exceptions.py`, `selectors.py` (get_active_cart, get_cart_items, calculate_cart_total)
 - [ ] 3. `cart/services.py`: `add_item`, `update_cart_item_quantity`, `remove_item` (stock checks)
 - [ ] 4. `cart/services.py`: `get_and_clean_cart` (remove inactive/out-of-stock), `merge_guest_cart_into_user_cart`
 - [ ] 5. Cart API: serializers, views, urls; guest token mechanism; call merge on login/register
@@ -84,10 +84,12 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 
 ## 6. Progress (update every session)
 
-- Done: steps 0.1, 0.2, 1 (reported done by me locally; project runs, Product visible in admin).
-- Note: the version of settings.py on GitHub may still be the older SQLite one; my local copy uses PostgreSQL + .env.
-- Current step: **2 — cart basics**.
-- Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (c) how the guest token reaches the API (header vs cookie) — decide at step 5.
+Last updated: 2026-12-21
+
+- Done (verified in the GitHub repo): project `config` created; PostgreSQL settings in settings.py (read via os.environ); `rest_framework` and `catalog` in INSTALLED_APPS; `catalog.Product` model + admin; requirements.txt; .env / .env.example.
+- Current step: **2 — cart basics** (`cart` app: models, exceptions, selectors). Not started yet.
+- Known issue to fix first (2 lines): `config/settings.py` does `import os` but never calls `load_dotenv`, so `.env` is NOT actually read; it only works because the password is hard-coded as the default in `os.environ.get('DB_PASSWORD', ...)`. Fix: add `from dotenv import load_dotenv` and `load_dotenv(BASE_DIR / ".env")` right after `BASE_DIR = ...`, then remove the real password from the default value in settings.py.
+- Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (c) how the guest token reaches the API (header vs cookie) — decide at step 5; (d) commit migrations or not (see section 8).
 
 ## 7. Files that exist so far (in the repo)
 
