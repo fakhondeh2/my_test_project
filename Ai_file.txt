@@ -75,8 +75,8 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 - [x] 1. `catalog`: `Product` model + admin, migrate, create superuser, test in admin
 - [x] 2. `cart` basics: `Cart`, `CartItem`, `exceptions.py`, `selectors.py` (get_active_cart, get_cart_items, calculate_cart_total)
 - [x] 3. `cart/services.py`: `add_item`, `update_cart_item_quantity`, `remove_item` (stock checks)
-- [ ] 4. (NEXT) `cart/services.py`: `get_and_clean_cart` (remove inactive/out-of-stock), `merge_guest_cart_into_user_cart`
-- [ ] 5. Cart API: serializers, views, urls; guest token mechanism; call merge on login/register
+- [x] 4. `cart/services.py`: `get_and_clean_cart` (remove inactive/out-of-stock), `merge_guest_cart_into_user_cart`
+- [ ] 5. (NEXT) Cart API: serializers, views, urls; guest token mechanism; call merge on login/register
 - [ ] 6. `orders`: models, `create_order_from_cart` (snapshot price, no duplicate pending order), cancel
 - [ ] 7. `payments`: model, initiate payment, successful payment (deduct stock, convert cart, order paid), unsuccessful payment (cart stays active)
 - [ ] 8. Orders + payments API
@@ -86,8 +86,9 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 
 Last updated: 2026-12-21
 
-- Done: project `config`; PostgreSQL settings from `.env`; `catalog.Product`; `cart` app: models (`Cart`, `CartItem`), exceptions (incl. `CartNotActiveError`), selectors, **services: `add_item`, `update_cart_item_quantity`, `remove_item`** (stock checks, no cart created on error, helpers `_validate_quantity`, `_get_sellable_product`, `_ensure_stock`, `_ensure_cart_is_active`); 9 tests in `cart/tests.py` (pass on a temporary SQLite DB; run `python manage.py test cart` on PostgreSQL).
-- Current step: **4 — `get_and_clean_cart` (remove inactive / out-of-stock items) and `merge_guest_cart_into_user_cart`**. Not started.
+- Done: project `config`; PostgreSQL settings from `.env`; `catalog.Product`; `cart` app complete at the service level: models, exceptions, selectors, services (`add_item`, `update_cart_item_quantity`, `remove_item`, `get_and_clean_cart`, `merge_guest_cart_into_user_cart`), 16 tests in `cart/tests.py` (owner confirmed the first 9 pass on PostgreSQL; the 16 pass on a temporary SQLite DB).
+- `get_and_clean_cart` and `merge_guest_cart_into_user_cart` return plain dicts (keys: cart/items/removed_items and user_cart/guest_cart_found/merged/skipped/adjusted).
+- Current step: **5 — Cart API with DRF**: serializers, views, urls; guest token mechanism; call merge on login/register. Not started.
 - Owner's preferences: Persian comments in NEW code (do not rewrite existing English comments); no need to report makemigrations/migrate output; Claude may edit files and push to master directly, then explain everything in detail.
 - Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (c) how the guest token reaches the API (header vs cookie) — decide at step 5; (d) commit migrations or not (see section 8).
 

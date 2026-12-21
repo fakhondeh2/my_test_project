@@ -120,3 +120,124 @@ def remove_item(*, cart, product_id):
     deleted_count, _ = CartItem.objects.filter(cart=cart, product_id=product_id).delete()
     if deleted_count == 0:
         raise CartItemNotFoundError(f"Product {product_id} is not in the cart.")
+
+
+@transaction.atomic
+def get_and_clean_cart(*, user=None, guest_token=None):
+    """سبد فعال را برمی‌گرداند، بعد از اینکه محصولات غیرفعال و ناموجود را از آن حذف کرد.
+
+    خروجی یک دیکشنری است:
+      cart          -> سبد فعال (یا None اگر سبدی نبود)
+      items         -> لیست ردیف‌های باقی‌مانده
+      removed_items -> لیست محصولاتی که حذف شدند (همراه با دلیل)
+    این تابع هیچ‌وقت سبد جدید نمی‌سازد.
+    """
+    cart = selectors.get_active_cart(user=user, guest_token=guest_token)
+    if cart is None:
+        return {"cart": None, "items": [], "removed_items": []}
+
+    removed_items = []
+    ids_to_delete = []
+    for item in selectors.get_cart_items(cart):
+        product = item.product
+        if not product.is_active:
+            reason = "inactive"
+        elif product.stock_quantity == 0:
+            reason = "out_of_stock"
+        else:
+            continue  # این ردیف سالم است، برو سراغ بعدی
+
+        removed_items.append(
+            {
+                "product_id": product.pk,
+                "product_name": product.name,
+                "quantity": item.quantity,
+                "reason": reason,
+            }
+        )
+        ids_to_delete.append(item.pk)
+
+    # همه‌ی ردیف‌های مشکل‌دار با یک query حذف می‌شوند
+    if ids_to_delete:
+        CartItem.objects.filter(pk__in=ids_to_delete).delete()
+
+    return {
+        "cart": cart,
+        "items": list(selectors.get_cart_items(cart)),
+        "removed_items": removed_items,
+    }
+
+
+@transaction.atomic
+def merge_guest_cart_into_user_cart(*, guest_token, user):
+    """سبد مهمان را بعد از لاگین/ثبت‌نام داخل سبد کاربر ادغام می‌کند.
+
+    قوانین:
+      * تعداد محصول تکراری با هم جمع می‌شود.
+      * محصول غیرفعال یا ناموجود ادغام نمی‌شود و در skipped گزارش می‌شود.
+      * اگر مجموع از موجودی بیشتر شد، روی موجودی تنظیم می‌شود و در adjusted گزارش می‌شود.
+      * سبد مهمان بعد از ادغام وضعیت merged می‌گیرد.
+      * سبد کاربر فقط وقتی ساخته می‌شود که حداقل یک محصول برای ادغام باشد.
+    """
+    selectors.validate_identity(user, None)  # اینجا فقط user داریم
+
+    result = {
+        "user_cart": selectors.get_active_cart(user=user),
+        "guest_cart_found": False,
+        "merged": [],
+        "skipped": [],
+        "adjusted": [],
+    }
+
+    if not guest_token:
+        return result
+
+    guest_cart = selectors.get_active_cart(guest_token=guest_token)
+    if guest_cart is None:
+        return result  # مهمان سبدی نداشت، کاری نداریم
+    result["guest_cart_found"] = True
+
+    user_cart = result["user_cart"]
+
+    for guest_item in selectors.get_cart_items(guest_cart):
+        product = guest_item.product
+
+        # محصول غیرفعال یا ناموجود را ادغام نکن
+        if not product.is_active:
+            result["skipped"].append(
+                {"product_id": product.pk, "quantity": guest_item.quantity, "reason": "inactive"}
+            )
+            continue
+        if product.stock_quantity == 0:
+            result["skipped"].append(
+                {"product_id": product.pk, "quantity": guest_item.quantity, "reason": "out_of_stock"}
+            )
+            continue
+
+        # سبد کاربر را فقط همین‌جا، وقتی واقعاً چیزی برای ادغام هست، بساز
+        if user_cart is None:
+            user_cart = Cart.objects.create(user=user)
+
+        user_item = CartItem.objects.filter(cart=user_cart, product=product).first()
+        user_quantity = user_item.quantity if user_item else 0
+
+        wanted = guest_item.quantity + user_quantity
+        final = min(wanted, product.stock_quantity)  # از موجودی بیشتر نشود
+        if final < wanted:
+            result["adjusted"].append(
+                {"product_id": product.pk, "requested_quantity": wanted, "final_quantity": final}
+            )
+
+        if user_item is None:
+            CartItem.objects.create(cart=user_cart, product=product, quantity=final)
+        else:
+            user_item.quantity = final
+            user_item.save(update_fields=["quantity", "updated_at"])
+        result["merged"].append({"product_id": product.pk, "quantity": final})
+
+    # سبد مهمان دیگر فعال نیست؛ برای تاریخچه نگهش می‌داریم
+    guest_cart.status = Cart.Status.MERGED
+    guest_cart.save(update_fields=["status", "updated_at"])
+
+    result["user_cart"] = user_cart
+    return result
