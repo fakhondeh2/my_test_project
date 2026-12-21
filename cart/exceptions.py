@@ -27,3 +27,7 @@ class CartIdentityError(CartError):
 
 class CartItemNotFoundError(CartError):
     """The product is not in the cart."""
+
+
+class CartNotActiveError(CartError):
+    """سبد دیگر فعال نیست (مثلاً قبلاً خرید شده) و نباید تغییر کند."""
