@@ -73,8 +73,8 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 - [x] 0.1 Create venv, install packages, `django-admin startproject config .`
 - [x] 0.2 Postgres connection via `.env`, add `rest_framework` + `catalog` to INSTALLED_APPS
 - [x] 1. `catalog`: `Product` model + admin, migrate, create superuser, test in admin
-- [ ] 2. (NEXT) `cart` basics: `Cart`, `CartItem`, `exceptions.py`, `selectors.py` (get_active_cart, get_cart_items, calculate_cart_total)
-- [ ] 3. `cart/services.py`: `add_item`, `update_cart_item_quantity`, `remove_item` (stock checks)
+- [x] 2. `cart` basics: `Cart`, `CartItem`, `exceptions.py`, `selectors.py` (get_active_cart, get_cart_items, calculate_cart_total)
+- [ ] 3. (NEXT) `cart/services.py`: `add_item`, `update_cart_item_quantity`, `remove_item` (stock checks)
 - [ ] 4. `cart/services.py`: `get_and_clean_cart` (remove inactive/out-of-stock), `merge_guest_cart_into_user_cart`
 - [ ] 5. Cart API: serializers, views, urls; guest token mechanism; call merge on login/register
 - [ ] 6. `orders`: models, `create_order_from_cart` (snapshot price, no duplicate pending order), cancel
@@ -86,9 +86,9 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 
 Last updated: 2026-12-21
 
-- Done (verified in the GitHub repo): project `config` created; PostgreSQL settings in settings.py (read via os.environ); `rest_framework` and `catalog` in INSTALLED_APPS; `catalog.Product` model + admin; requirements.txt; .env / .env.example.
-- Current step: **2 — cart basics** (`cart` app: models, exceptions, selectors). Not started yet.
-- Known issue to fix first (2 lines): `config/settings.py` does `import os` but never calls `load_dotenv`, so `.env` is NOT actually read; it only works because the password is hard-coded as the default in `os.environ.get('DB_PASSWORD', ...)`. Fix: add `from dotenv import load_dotenv` and `load_dotenv(BASE_DIR / ".env")` right after `BASE_DIR = ...`, then remove the real password from the default value in settings.py.
+- Done: project `config`; PostgreSQL settings read from `.env` via python-dotenv (load_dotenv order fixed); `catalog.Product` model + admin; `cart` app: `Cart` + `CartItem` models (with DB constraints), `exceptions.py`, `selectors.py` (get_active_cart, get_cart_items, calculate_cart_total, validate_identity).
+- Verified: model constraints and selectors were tested with a throw-away SQLite DB (one active cart per user/guest, exactly one owner, unique product per cart, quantity > 0, total calculation). Not yet run against PostgreSQL on the owner's machine: run `makemigrations cart` + `migrate`.
+- Current step: **3 — cart services** (`add_item`, `update_cart_item_quantity`, `remove_item`). Not started.
 - Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (c) how the guest token reaches the API (header vs cookie) — decide at step 5; (d) commit migrations or not (see section 8).
 
 ## 7. Files that exist so far (in the repo)
@@ -97,6 +97,7 @@ Last updated: 2026-12-21
 Ai_file.txt        this file
 config/            settings.py, urls.py, wsgi.py, asgi.py
 catalog/           models.py (Product), admin.py
+cart/              models.py (Cart, CartItem), exceptions.py, selectors.py
 manage.py
 .env.example       template for DB settings (real .env stays local, never committed)
 ```
