@@ -241,3 +241,16 @@ def merge_guest_cart_into_user_cart(*, guest_token, user):
 
     result["user_cart"] = user_cart
     return result
+
+
+@transaction.atomic
+def mark_cart_converted(*, cart):
+    """بعد از «پرداخت موفق» سبد را غیرفعال (converted) می‌کند و برای تاریخچه نگه می‌دارد.
+
+    فقط payments صدایش می‌زند. اگر سبد قبلاً فعال نبوده، کاری نمی‌کند.
+    بعد از این، با اولین add_item بعدی کاربر یک سبد تازه ساخته می‌شود.
+    """
+    if cart.status == Cart.Status.ACTIVE:
+        cart.status = Cart.Status.CONVERTED
+        cart.save(update_fields=["status", "updated_at"])
+    return cart
