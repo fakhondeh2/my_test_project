@@ -88,10 +88,10 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 Last updated: 2026-12-24
 
 - **All 9 roadmap steps are done.** Project is functionally complete for the agreed scope.
-- Verification (step 9): all 66 tests pass on a real PostgreSQL 16 server using the project's own `config/settings.py`; concurrency check: two payments racing for the last unit, repeated 6 times, always exactly one `paid` + one `insufficient_stock`, final stock 0 (the `select_for_update` locks work); manual end-to-end flow with curl + Basic Auth (add to cart -> checkout -> pay -> simulate success -> order paid, cart empty) worked.
+- Verification (step 9): all 69 tests pass on a real PostgreSQL 16 server using the project's own `config/settings.py`; concurrency check: two payments racing for the last unit, repeated 6 times, always exactly one `paid` + one `insufficient_stock`, final stock 0 (the `select_for_update` locks work); manual end-to-end flow with curl + Basic Auth (add to cart -> checkout -> pay -> simulate success -> order paid, cart empty) worked.
 - Owner must still run on his own machine: `git pull`, `python manage.py makemigrations orders payments`, `python manage.py migrate`, `python manage.py test`.
 - API endpoints (all under /api/): cart `GET /cart/`, `POST /cart/items/`, `PATCH|DELETE /cart/items/<product_id>/`, `POST /cart/merge/` (guest token in header `X-Guest-Token`); orders (login) `POST|GET /orders/`, `GET /orders/<id>/`, `POST /orders/<id>/cancel/`, `POST /orders/<id>/pay/`; payments (login, DEBUG only) `POST /payments/<id>/simulate/` with `{"result": "success"}` or `{"result": "failure", "reason": "..."}`. Error codes: 400 bad input / empty cart / wrong amount, 404 not found (also other users' data), 409 insufficient stock / wrong state.
-- Known limitations (deliberate, simple version): no refund handling; items added to the cart after checkout but before payment are not part of the order, yet the cart is marked converted; no real payment gateway (replace `simulate` with a gateway callback in production); `cart` and `catalog` admin: only Product, Order and Payment are registered (Cart/CartItem are not).
+- Known limitations (deliberate, simple version): no refund handling; items added to the cart after checkout but before payment are not part of the order, yet the cart is marked converted; no real payment gateway (replace `simulate` with a gateway callback in production); admin: Product, Cart (with CartItem inline), CartItem, Order (with OrderItem inline) and Payment are all registered.
 - Owner's preferences: Persian comments in NEW code (do not rewrite existing English comments); no need to report makemigrations/migrate output; Claude may edit files and push to master directly, then explain everything in detail.
 - Open questions for the team: (a) checkout partial-stock rule (error, as implemented, vs reduce quantity); (b) is the simplified order/payment version acceptable; (c) commit migrations or not (see section 8); (d) handle items added after checkout?
 
@@ -99,9 +99,10 @@ Last updated: 2026-12-24
 
 ```
 Ai_file.txt        this file
+STEPS_EXPLANATION.md  the explanation table for steps 4-9 (Persian)
 config/            settings.py, urls.py, wsgi.py, asgi.py
 catalog/           models.py (Product), admin.py
-cart/              models.py (Cart, CartItem), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, tests.py, test_api.py
+cart/              models.py (Cart, CartItem), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, admin.py, tests.py, test_api.py, test_admin.py
 orders/            models.py (Order, OrderItem), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, admin.py, tests.py, test_api.py
 payments/          models.py (Payment), exceptions.py, selectors.py, services.py, serializers.py, views.py, urls.py, admin.py, tests.py, test_api.py
 manage.py
@@ -118,7 +119,7 @@ Local-only (not pushed): `.env` (real DB credentials), `venv/`.
 
 ## 9. Step-by-step explanation table (steps 4-9)
 
-Steps 1-3 (catalog, cart models/selectors, add/update/remove) were explained earlier in chat. Counts: 66 tests = cart 16 + cart API 13 + orders 9 + orders API 6 + payments 14 + payments API 8.
+Steps 1-3 (catalog, cart models/selectors, add/update/remove) were explained earlier in chat. Counts: 69 tests = cart 16 + cart API 13 + orders 9 + orders API 6 + payments 14 + payments API 8 + admin pages 3. The same table also lives in STEPS_EXPLANATION.md.
 
 | مرحله | فایل | تابع / کلاس | دقیقاً چه کاری می‌کند (مو به مو) | به چه چیزی وصل است |
 |---|---|---|---|---|
@@ -167,6 +168,8 @@ Steps 1-3 (catalog, cart models/selectors, add/update/remove) were explained ear
 | ۸ | `orders/urls.py`، `payments/urls.py`، `config/urls.py` | `urlpatterns` | `api/orders/` ← لیست/checkout، جزئیات، لغو؛ `api/` ← `orders/<id>/pay/` و `payments/<id>/simulate/`. | — |
 | ۸ | `orders/test_api.py`، `payments/test_api.py` | ۶ + ۸ تست | نیاز به لاگین؛ checkout و استفاده‌ی دوباره از سفارش؛ سبد خالی ← ۴۰۰؛ موجودی ناکافی ← ۴۰۹ با اعداد؛ دیدن فقط سفارش خود؛ لغو؛ شروع پرداخت؛ simulate با DEBUG خاموش ← ۴۰۴؛ جریان کامل موفق (از سبد تا سفارش paid و سبد تازه)؛ پرداخت ناموفق و تلاش دوباره؛ تمام‌شدن موجودی قبل از پرداخت. | `APITestCase` |
 | ۹ | (کد جدیدی نیست) | بررسی نهایی | ۶۶ تست روی PostgreSQL ۱۶ واقعی با تنظیمات خود پروژه پاس شد؛ آزمایش رقابت: دو پرداخت همزمان برای آخرین کالا، ۶ بار تکرار، هر بار دقیقاً یکی `paid` و دیگری `insufficient_stock` و موجودی نهایی `0`؛ جریان دستی با curl و Basic Auth از سبد تا سفارش paid و سبد خالی. | — |
+| ۹ | `cart/admin.py` | `CartItemInline`، `CartAdmin`، `CartItemAdmin` | ثبت سبد در admin: صفحه‌ی هر سبد ردیف‌هایش را داخل خودش نشان می‌دهد (`CartItemInline`)؛ ستون‌های `id`، `owner` (نام کاربر یا `guest: توکن`)، `status`، `items_total` (تعداد ردیف‌ها، با یک query و `annotate(Count)`)، `created_at`؛ فیلتر وضعیت؛ جستجو با نام کاربر یا توکن. `CartItemAdmin`: لیست مستقل همه‌ی ردیف‌ها با جستجو روی `sku` و نام محصول. | `Cart`، `CartItem` |
+| ۹ | `cart/test_admin.py` | `AdminPagesTests` (۳ تست) | مطمئن می‌شود صفحه‌ی لیست محصول، سبد، ردیف سبد، سفارش و پرداخت و صفحه‌ی جزئیات سبد/سفارش/پرداخت بدون خطا باز می‌شوند و لیست سبدها مالک (کاربر یا مهمان) را نشان می‌دهد. | admin |
 
 
 ## 10. Manual test checklist (Postman / curl)
