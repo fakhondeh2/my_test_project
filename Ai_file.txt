@@ -15,6 +15,7 @@
 - Give **one logical task per message** (general but simple), then wait for my test results/feedback. Never dump the whole project.
 - Keep it simple: plain Django ORM, no Redis/caching, no extra libraries without a strong reason, no unnecessary abstractions or design patterns.
 - If something is complex, explain it. If I'm wrong, say so clearly. Don't silently change business rules.
+- **Explanation format for step 4 onward:** when explaining the code of steps 4-9 (or any later step), give ONE table in Persian with the columns: step | file | function/class | exactly what it does, line by line | what it connects to (what it calls / where it is called). Every function that was added must have its own row. See section 9 for the finished table; update it whenever a new function is added.
 - Backend only (no frontend unless I ask). Do not push to GitHub for me; I paste code myself.
 
 ## 2. Project
@@ -80,22 +81,19 @@ Skip: idempotency keys, `superseded`/refund order statuses, cart fingerprint, `s
 - [x] 6. `orders`: models, `create_order_from_cart` (snapshot price, no duplicate pending order), cancel
 - [x] 7. `payments`: model, initiate payment, successful payment (deduct stock, convert cart, order paid), unsuccessful payment (cart stays active)
 - [x] 8. Orders + payments API
-- [ ] 9. (NEXT) Tests (services first, then API) and final manual test checklist
+- [x] 9. Tests (services first, then API) and final manual test checklist
 
 ## 6. Progress (update every session)
 
-Last updated: 2026-12-21
+Last updated: 2026-12-24
 
-- Done: project `config`; PostgreSQL settings from `.env`; `catalog.Product`; `cart` (service level + DRF API); `orders` (service level + **API**); `payments` (service level + **API**). All 66 project tests pass on a temporary SQLite DB.
-- API endpoints (all under /api/):
-  - cart: `GET /cart/`, `POST /cart/items/`, `PATCH|DELETE /cart/items/<product_id>/`, `POST /cart/merge/` (guest token in header `X-Guest-Token`).
-  - orders (login required): `POST /orders/` (checkout; 201 new, 200 if the pending order was reused/refreshed), `GET /orders/`, `GET /orders/<id>/`, `POST /orders/<id>/cancel/`.
-  - payments (login required): `POST /orders/<id>/pay/` (start payment), `POST /payments/<id>/simulate/` with body `{"result": "success"}` or `{"result": "failure", "reason": "..."}` — TEST ONLY: returns 404 unless `settings.DEBUG` is True (otherwise any user could mark an order paid for free). Replace it with a real gateway callback in production.
-  - Error codes: 400 bad input / empty cart / wrong amount, 404 not found (also other users' orders/payments), 409 insufficient stock / wrong state.
-- Current step: **9 — final testing**: run the whole suite on PostgreSQL, manual end-to-end test with Postman/curl, review, fix whatever breaks. NOTE: owner must run `makemigrations orders payments` + `migrate` locally.
-- Known limitations (deliberate, simple version): no refund handling; items added to the cart after checkout but before payment are not part of the order, yet the cart is marked converted; `select_for_update` only effective on PostgreSQL (untested concurrency in sandbox); no real payment gateway.
+- **All 9 roadmap steps are done.** Project is functionally complete for the agreed scope.
+- Verification (step 9): all 66 tests pass on a real PostgreSQL 16 server using the project's own `config/settings.py`; concurrency check: two payments racing for the last unit, repeated 6 times, always exactly one `paid` + one `insufficient_stock`, final stock 0 (the `select_for_update` locks work); manual end-to-end flow with curl + Basic Auth (add to cart -> checkout -> pay -> simulate success -> order paid, cart empty) worked.
+- Owner must still run on his own machine: `git pull`, `python manage.py makemigrations orders payments`, `python manage.py migrate`, `python manage.py test`.
+- API endpoints (all under /api/): cart `GET /cart/`, `POST /cart/items/`, `PATCH|DELETE /cart/items/<product_id>/`, `POST /cart/merge/` (guest token in header `X-Guest-Token`); orders (login) `POST|GET /orders/`, `GET /orders/<id>/`, `POST /orders/<id>/cancel/`, `POST /orders/<id>/pay/`; payments (login, DEBUG only) `POST /payments/<id>/simulate/` with `{"result": "success"}` or `{"result": "failure", "reason": "..."}`. Error codes: 400 bad input / empty cart / wrong amount, 404 not found (also other users' data), 409 insufficient stock / wrong state.
+- Known limitations (deliberate, simple version): no refund handling; items added to the cart after checkout but before payment are not part of the order, yet the cart is marked converted; no real payment gateway (replace `simulate` with a gateway callback in production); `cart` and `catalog` admin: only Product, Order and Payment are registered (Cart/CartItem are not).
 - Owner's preferences: Persian comments in NEW code (do not rewrite existing English comments); no need to report makemigrations/migrate output; Claude may edit files and push to master directly, then explain everything in detail.
-- Open questions: (a) checkout partial-stock rule (error vs clamp) — confirm with team; (b) simplified order/payment version — confirm; (d) commit migrations or not (see section 8).
+- Open questions for the team: (a) checkout partial-stock rule (error, as implemented, vs reduce quantity); (b) is the simplified order/payment version acceptable; (c) commit migrations or not (see section 8); (d) handle items added after checkout?
 
 ## 7. Files that exist so far (in the repo)
 
@@ -117,3 +115,75 @@ Local-only (not pushed): `.env` (real DB credentials), `venv/`.
 - Create `.env` locally by copying `.env.example` and filling in `DB_PASSWORD`. Make sure `.env` is listed in `.gitignore`.
 - `.gitignore` currently ignores `**/migrations/*` (except `__init__.py`). For a team project migrations are normally committed — decide with the team before the cart/orders apps get their migrations.
 - Open question list is in section 6.
+
+## 9. Step-by-step explanation table (steps 4-9)
+
+Steps 1-3 (catalog, cart models/selectors, add/update/remove) were explained earlier in chat. Counts: 66 tests = cart 16 + cart API 13 + orders 9 + orders API 6 + payments 14 + payments API 8.
+
+| مرحله | فایل | تابع / کلاس | دقیقاً چه کاری می‌کند (مو به مو) | به چه چیزی وصل است |
+|---|---|---|---|---|
+| ۴ | `cart/services.py` | `get_and_clean_cart(*, user, guest_token)` | ۱) سبد فعال را با `get_active_cart` می‌گیرد و هیچ‌وقت سبد نمی‌سازد؛ اگر سبدی نبود `{cart: None, items: [], removed_items: []}` برمی‌گرداند. ۲) روی ردیف‌ها می‌چرخد: محصول با `is_active=False` ← دلیل `inactive`؛ موجودی `0` ← دلیل `out_of_stock`؛ بقیه سالم‌اند و رد می‌شوند. ۳) هر ردیف مشکل‌دار با `product_id`، `product_name`، `quantity`، `reason` در `removed_items` ثبت می‌شود و `pk`اش در `ids_to_delete` می‌رود. ۴) بعد از حلقه همه با یک query حذف می‌شوند (`filter(pk__in=...).delete()`). ۵) خروجی: `{cart, items (باقی‌مانده)، removed_items}`. نکته: موجودی کمتر از تعداد سبد ولی نه صفر حذف نمی‌شود؛ آن را checkout با خطا رد می‌کند. | از `selectors.get_active_cart` و `get_cart_items` استفاده می‌کند. صدا زده می‌شود در `CartView.get` و `orders.create_order_from_cart` |
+| ۴ | `cart/services.py` | `merge_guest_cart_into_user_cart(*, guest_token, user)` | ۱) `validate_identity(user, None)`؛ ۲) دیکشنری `result` را با سبد فعلی کاربر و لیست‌های خالی `merged/skipped/adjusted` می‌سازد؛ ۳) اگر توکن خالی یا سبد مهمان نبود همان‌جا برمی‌گردد و چیزی نمی‌سازد؛ ۴) برای هر ردیف سبد مهمان: محصول غیرفعال یا موجودی صفر ← در `skipped` با دلیل و رد می‌شود؛ ۵) سبد کاربر فقط وقتی ساخته می‌شود که اولین ردیف قابل‌ادغام پیدا شد؛ ۶) `wanted = تعداد مهمان + تعداد کاربر` و `final = min(wanted, موجودی)`؛ اگر `final < wanted` در `adjusted` ثبت می‌شود؛ ۷) ردیف جدید می‌سازد یا ردیف کاربر را به‌روز می‌کند و در `merged` می‌نویسد؛ ۸) آخر کار سبد مهمان `status=merged` می‌گیرد (حذف نمی‌شود)؛ کل تابع `@transaction.atomic` است. | `selectors.validate_identity`، `get_active_cart`، `get_cart_items`؛ صدا زده می‌شود در `CartMergeView.post` |
+| ۴ | `cart/tests.py` | `GetAndCleanCartTests` (۲ تست)، `MergeTests` (۵ تست) | حذف غیرفعال و ناموجود با گزارش دلیل؛ نبودن سبد چیزی نمی‌سازد؛ جمع تعداد (مثال A=۵، B=۱، C=۲)؛ سقف موجودی و رد محصول ناموجود؛ نبودن سبد مهمان؛ وقتی همه‌ی محصولات مهمان ناموجودند سبد کاربر ساخته نمی‌شود. | `services.get_and_clean_cart` و `merge_guest_cart_into_user_cart` |
+| ۵ | `cart/serializers.py` | `AddItemSerializer`، `UpdateItemSerializer` | JSON ورودی را چک می‌کنند: `product_id` عدد صحیح و `quantity` عدد صحیح با `min_value=1`. ورودی بد، خودکار `400` می‌شود و به سرویس نمی‌رسد. | `CartItemsView.post`، `CartItemDetailView.patch` |
+| ۵ | `cart/serializers.py` | `CartItemSerializer` + `get_line_total` | خروجی هر ردیف: `product_id`، `name` (از `product.name`)، `unit_price` (از `product.price`)، `quantity`، `line_total`. `line_total` را `get_line_total` به‌صورت `price × quantity` و به‌شکل رشته می‌سازد تا اعشار دقیق بماند. | `cart_data` |
+| ۵ | `cart/views.py` | ثابت‌ها `GUEST_TOKEN_HEADER`، `MAX_TOKEN_LENGTH=64`، `ERROR_STATUS` | اسم هدر مهمان؛ سقف طول توکن (هم‌اندازه‌ی ستون دیتابیس)؛ جدول تبدیل خطا به کد HTTP: ورودی/هویت ← ۴۰۰، پیدا نشد ← ۴۰۴، موجودی ناکافی یا سبد غیرفعال ← ۴۰۹. | همه‌ی viewهای سبد (و `orders` از `ERROR_STATUS` ارث می‌برد) |
+| ۵ | `cart/views.py` | `get_guest_token(request)` | مقدار هدر `X-Guest-Token` را می‌خواند و `strip` می‌کند؛ اگر بیشتر از ۶۴ کاراکتر بود `CartIdentityError` می‌دهد (وگرنه PostgreSQL خطای ۵۰۰ می‌داد)؛ اگر هدر نبود رشته‌ی خالی. | `get_identity`، `CartMergeView` |
+| ۵ | `cart/views.py` | `get_identity(request)` | اگر `request.user.is_authenticated` بود `{"user": ...}` (و هدر مهمان نادیده گرفته می‌شود)؛ وگرنه اگر هدر بود `{"guest_token": ...}`؛ وگرنه `CartIdentityError`. خروجی با `**identity` به سرویس‌ها می‌رسد. | همه‌ی viewهای سبد |
+| ۵ | `cart/views.py` | `error_response(exc)` | خطای سرویس را به JSON `{error, detail}` با کد HTTP جدول `ERROR_STATUS` تبدیل می‌کند؛ برای `InsufficientStockError` اعداد `product_id`، `requested`، `available` را هم اضافه می‌کند. | بلوک `except CartError` همه‌ی viewها |
+| ۵ | `cart/views.py` | `cart_data(cart, removed_items)` | شکل استاندارد پاسخ: `cart_id`، `items`، `total` (با `calculate_cart_total`)، `removed_items`. سبد `None` ← لیست خالی و جمع `0.00`. | همه‌ی پاسخ‌های سبد |
+| ۵ | `cart/views.py` | `get_cart_or_raise(identity, product_id)` | سبد فعال را می‌دهد؛ اگر سبدی نبود یعنی آن محصول هم در سبد نیست و `CartItemNotFoundError` می‌دهد. | `patch` و `delete` |
+| ۵ | `cart/views.py` | `CartView.get` ← `GET /api/cart/` | هویت را پیدا می‌کند، `get_and_clean_cart` را صدا می‌زند و سبد تمیزشده را با `removed_items` برمی‌گرداند. | `services.get_and_clean_cart` |
+| ۵ | `cart/views.py` | `CartItemsView.post` ← `POST /api/cart/items/` | ورودی را با `AddItemSerializer` چک می‌کند؛ هویت؛ `add_item`؛ سبد را می‌خواند و با `201` برمی‌گرداند. | `services.add_item` |
+| ۵ | `cart/views.py` | `CartItemDetailView.patch` / `.delete` ← `/api/cart/items/<product_id>/` | `patch`: تعداد را «تنظیم» می‌کند. `delete`: ردیف را حذف می‌کند. هر دو اول `get_cart_or_raise` و در پایان سبد به‌روز را با `200` برمی‌گردانند. | `update_cart_item_quantity`، `remove_item` |
+| ۵ | `cart/views.py` | `CartMergeView.post` ← `POST /api/cart/merge/` | فقط کاربر لاگین‌شده (`IsAuthenticated`)؛ توکن مهمان را از هدر می‌خواند (نبود ← ۴۰۰) و ادغام را اجرا می‌کند؛ `merged/skipped/adjusted` و سبد نهایی را برمی‌گرداند. | `merge_guest_cart_into_user_cart` |
+| ۵ | `cart/urls.py` و `config/urls.py` | `urlpatterns` | چهار آدرس سبد؛ در `config/urls.py` با پیشوند `api/cart/` وصل شدند. | — |
+| ۵ | `cart/test_api.py` | `GuestCartApiTests` (۱۰ تست)، `UserCartApiTests` (۳ تست) | افزودن و جمع کل `27.75`؛ تکرار محصول؛ نبود هدر ← ۴۰۰؛ توکن طولانی ← ۴۰۰؛ موجودی ناکافی ← ۴۰۹ با اعداد؛ ورودی بد ← ۴۰۰ و محصول ناموجود ← ۴۰۴؛ update و remove؛ نبود سبد ← ۴۰۴؛ نمایش سبد با حذف ناموجود؛ کاربر لاگین هدر را نادیده می‌گیرد؛ ادغام بعد از لاگین؛ ادغام بدون لاگین یا بدون هدر. | `rest_framework.test.APITestCase` |
+| ۶ | `orders/models.py` | `Order` | فیلدها: `user` (`PROTECT`)، `source_cart` (`SET_NULL`)، `status` (`pending_payment/paid/cancelled`)، `total_amount`، `paid_at`، `cancelled_at`. قید دیتابیس `order_one_pending_order_per_cart`: برای هر سبد فقط یک سفارش در انتظار پرداخت؛ قید `order_total_gte_0`. | `OrderItem`، `payments.Payment` |
+| ۶ | `orders/models.py` | `OrderItem` + property `line_total` | `product` (`PROTECT`)، `product_name` و `unit_price` که **snapshot** نام و قیمت لحظه‌ی checkout هستند و بعداً تغییر نمی‌کنند؛ `quantity`. قیدهای یکتایی محصول در هر سفارش و `quantity > 0`. `line_total = unit_price × quantity` ستون نیست و محاسبه می‌شود. | `Order.items` |
+| ۶ | `orders/exceptions.py` | `OrderError`، `EmptyCartError`، `OrderNotFoundError`، `InvalidOrderStateError` | کلاس پایه + سبد خالی + سفارش پیدا نشد + کار نامجاز در وضعیت فعلی (وضعیت فعلی و مورد انتظار را نگه می‌دارد). موجودی ناکافی خطای جدید ندارد و از `cart.exceptions.InsufficientStockError` استفاده می‌شود. | `services`، `views` |
+| ۶ | `orders/selectors.py` | `get_user_order`، `get_pending_order_for_cart`، `list_user_orders`، `get_order_items` | فقط می‌خوانند. `get_user_order` سفارش را فقط اگر مال همان کاربر باشد می‌دهد (وگرنه `None`)؛ سفارش pending یک سبد؛ لیست سفارش‌های کاربر (جدیدترین اول)؛ ردیف‌های سفارش. | `orders.services`، `orders.views`، `payments.services` |
+| ۶ | `orders/services.py` | `create_order_from_cart(*, user)` | ۱) `get_and_clean_cart` (بیرون از transaction تا اگر بعدش خطا آمد حذف ناموجودها برنگردد). ۲) سبد نبود یا خالی شد ← `EmptyCartError`. ۳) اگر `quantity > stock` برای هر ردیف ← `InsufficientStockError` و سفارشی ساخته نمی‌شود. ۴) جمع کل با `Decimal`. ۵) داخل `transaction.atomic`: اگر سفارش pending برای این سبد نبود می‌سازد، اگر بود همان را به‌روز می‌کند (جمع کل را عوض و ردیف‌ها را پاک و دوباره می‌سازد). ۶) ردیف‌ها را با `bulk_create` و قیمت همین لحظه می‌سازد. ۷) خروجی `{order, created, removed_cart_items}`. موجودی را کم و سبد را غیرفعال **نمی‌کند**. | `cart.services.get_and_clean_cart`، `selectors.get_pending_order_for_cart`؛ صدا زده می‌شود در `OrderListCreateView.post` |
+| ۶ | `orders/services.py` | `cancel_pending_order(*, order_id, user)` | سفارش را با `get_user_order` می‌گیرد (مال دیگری ← `OrderNotFoundError`)؛ فقط `pending_payment` را قبول می‌کند (وگرنه `InvalidOrderStateError`)؛ `status=cancelled` و `cancelled_at`. سبد دست‌نخورده می‌ماند. | `OrderCancelView.post` |
+| ۶ | `orders/admin.py` | `OrderItemInline`، `OrderAdmin` | نمایش سفارش‌ها در admin با ردیف‌های فقط‌خواندنی؛ فیلتر روی وضعیت. | — |
+| ۶ | `orders/tests.py` | `CreateOrderTests` (۷ تست)، `CancelOrderTests` (۲ تست) | ساخت سفارش بدون کم‌شدن موجودی و بدون غیرفعال‌شدن سبد؛ ثابت‌ماندن snapshot با تغییر قیمت؛ سبد خالی؛ موجودی ناکافی؛ محصول صفر حذف و بقیه سفارش داده می‌شود؛ ماندن حذف بعد از خطا؛ checkout دوم همان سفارش را به‌روز می‌کند؛ لغو و سفارش دوباره؛ لغو دوباره/پرداخت‌شده/سفارش دیگران. | `orders.services` |
+| ۷ | `payments/models.py` | `Payment` | `order` (`PROTECT`)، `provider` (پیش‌فرض `fake`)، `status` (`pending/paid/failed`)، `amount`، `failure_reason`، `paid_at`. قید `payment_one_pending_per_order`: برای هر سفارش فقط یک پرداخت در جریان (پرداخت‌های failed مانع نیستند). | `orders.Order` |
+| ۷ | `payments/exceptions.py` | `PaymentError`، `PaymentNotFoundError`، `OrderNotPayableError`، `InvalidPaymentStateError`، `PaymentAmountMismatchError` | کلاس پایه + پرداخت پیدا نشد + سفارش قابل پرداخت نیست + کار نامجاز در وضعیت فعلی پرداخت + مبلغ تأییدشده با مبلغ سفارش نمی‌خواند (هر دو مبلغ را نگه می‌دارد). | `payments.services` |
+| ۷ | `payments/selectors.py` | `get_user_payment`، `get_pending_payment_for_order`، `get_payments_for_order` | پرداخت را فقط اگر سفارشش مال همان کاربر باشد می‌دهد؛ پرداخت pending یک سفارش؛ همه‌ی پرداخت‌های یک سفارش. | `payments.services`، `payments.views` |
+| ۷ | `payments/services.py` | `initiate_payment(*, order_id, user, provider="fake")` | سفارش کاربر را می‌گیرد (نبود ← `OrderNotFoundError`)؛ سفارش باید `pending_payment` باشد (وگرنه `OrderNotPayableError`)؛ اگر پرداخت pending از قبل هست همان را برمی‌گرداند و اگر مبلغش با سفارش فرق دارد مبلغ را یکی می‌کند؛ وگرنه `Payment` با `amount = order.total_amount` می‌سازد. | `orders.selectors.get_user_order`؛ `PayOrderView.post` |
+| ۷ | `payments/services.py` | `record_unsuccessful_payment(*, payment_id, reason="")` | پرداخت را قفل و می‌خواند؛ فقط pending را قبول می‌کند (پرداخت paid را هرگز failed نمی‌کند)؛ `status=failed` و ثبت دلیل. سفارش، سبد و موجودی **هیچ** تغییری نمی‌کنند؛ سبد active می‌ماند و کاربر دوباره پرداخت می‌سازد. | `_get_locked_payment`؛ `SimulatePaymentView` |
+| ۷ | `payments/services.py` | `finalize_payment_and_order(*, payment_id, verified_amount)` | همه‌چیز در یک `@transaction.atomic`: ۱) قفل پرداخت و سفارش (`select_for_update`)؛ ۲) پرداخت قبلاً paid ← `already_paid=True` و اجرای دوباره‌ای نیست؛ failed ← خطا؛ ۳) سفارش باید pending باشد؛ ۴) مبلغ تأییدشده = مبلغ پرداخت = جمع سفارش وگرنه `PaymentAmountMismatchError`؛ ۵) محصولات سفارش به ترتیب `id` قفل می‌شوند (جلوگیری از فروش دوباره‌ی آخرین کالا و deadlock) و موجودی دوباره چک می‌شود (کم بود ← `InsufficientStockError` و هیچ تغییری ذخیره نمی‌شود)؛ ۶) موجودی با `F("stock_quantity") - quantity` کم می‌شود؛ ۷) سفارش و پرداخت `paid` با `paid_at`؛ ۸) سبد مبدأ `converted` می‌شود. | `cart.services.mark_cart_converted`؛ `SimulatePaymentView` |
+| ۷ | `payments/services.py` | `_get_locked_payment(payment_id)` | پرداخت را با `select_for_update` می‌خواند تا دو درخواست همزمان روی یک پرداخت تداخل نکنند؛ نبود ← `PaymentNotFoundError`. | دو تابع بالا |
+| ۷ | `cart/services.py` | `mark_cart_converted(*, cart)` | اگر سبد active بود آن را `converted` می‌کند (برای تاریخچه می‌ماند)؛ وگرنه کاری نمی‌کند. بعد از آن با `add_item` بعدی کاربر سبد تازه ساخته می‌شود. | `finalize_payment_and_order` |
+| ۷ | `payments/admin.py` | `PaymentAdmin` | نمایش پرداخت‌ها در admin با فیلتر وضعیت. | — |
+| ۷ | `payments/tests.py` | `InitiatePaymentTests` (۴)، `SuccessfulPaymentTests` (۷)، `UnsuccessfulPaymentTests` (۳) | ساخت پرداخت با مبلغ درست؛ پرداخت تکراری برنمی‌گردد؛ مبلغ با سفارش به‌روز می‌شود؛ سفارش دیگران/لغوشده؛ موفقیت کامل (موجودی، سفارش، سبد)؛ سبد تازه بعد از خرید؛ snapshot قیمت؛ finalize دوباره امن است؛ مبلغ اشتباه، تمام‌شدن موجودی و سفارش لغوشده هیچ چیز را عوض نمی‌کنند؛ پرداخت ناموفق سبد را active نگه می‌دارد؛ تلاش دوباره؛ تبدیل‌های نامجاز وضعیت. | `payments.services` |
+| ۸ | `orders/serializers.py` | `OrderItemSerializer`، `OrderSerializer` (`ModelSerializer`) | فیلدها را از روی مدل می‌سازند. `line_total` فقط‌خواندنی (property مدل). `OrderSerializer` ردیف‌ها را با `items = OrderItemSerializer(many=True, read_only=True)` داخل سفارش می‌گذارد. | `orders.views`، `payments.views` |
+| ۸ | `orders/views.py` | `ERROR_STATUS`، `error_response(exc, status_map)` | جدول خطاهای سبد + سفارش ← کد HTTP (سبد خالی ۴۰۰، پیدا نشد ۴۰۴، وضعیت نامجاز ۴۰۹). `error_response` همان کار cart را می‌کند ولی `status_map` می‌گیرد تا `payments` هم از آن استفاده کند. | همه‌ی viewهای `orders` و `payments` |
+| ۸ | `orders/views.py` | `OrderListCreateView.get` / `.post` ← `/api/orders/` | `get`: لیست سفارش‌های خود کاربر. `post` (checkout): `create_order_from_cart`؛ ۲۰۱ اگر سفارش تازه ساخته شد و ۲۰۰ اگر سفارش pending قبلی به‌روز شد؛ همراه `created` و `removed_cart_items`. فقط کاربر لاگین. | `services.create_order_from_cart`، `selectors.list_user_orders` |
+| ۸ | `orders/views.py` | `OrderDetailView.get`، `OrderCancelView.post` | جزئیات سفارش (مال دیگری ← ۴۰۴، نه ۴۰۳ تا وجودش لو نرود)؛ لغو سفارش (دوباره ← ۴۰۹). | `get_user_order`، `cancel_pending_order` |
+| ۸ | `payments/serializers.py` | `PaymentSerializer`، `SimulatePaymentSerializer` | خروجی پرداخت؛ ورودی شبیه‌سازی: `result` فقط `success` یا `failure` و `reason` اختیاری. | `payments.views` |
+| ۸ | `payments/views.py` | `PayOrderView.post` ← `POST /api/orders/<id>/pay/` | `initiate_payment` را صدا می‌زند و پرداخت pending را با ۲۰۱ برمی‌گرداند؛ خطاها از جدول `ERROR_STATUS` پرداخت. | `services.initiate_payment` |
+| ۸ | `payments/views.py` | `SimulatePaymentView.post` ← `POST /api/payments/<id>/simulate/` | **فقط وقتی `settings.DEBUG` روشن است** (وگرنه ۴۰۴؛ چون هر کاربری می‌توانست سفارشش را بدون پرداخت paid کند). `success` ← `finalize_payment_and_order` با مبلغ خود پرداخت؛ `failure` ← `record_unsuccessful_payment`. پرداخت دیگران ← ۴۰۴. جای callback درگاه واقعی را می‌گیرد. | `finalize_payment_and_order`، `record_unsuccessful_payment` |
+| ۸ | `orders/urls.py`، `payments/urls.py`، `config/urls.py` | `urlpatterns` | `api/orders/` ← لیست/checkout، جزئیات، لغو؛ `api/` ← `orders/<id>/pay/` و `payments/<id>/simulate/`. | — |
+| ۸ | `orders/test_api.py`، `payments/test_api.py` | ۶ + ۸ تست | نیاز به لاگین؛ checkout و استفاده‌ی دوباره از سفارش؛ سبد خالی ← ۴۰۰؛ موجودی ناکافی ← ۴۰۹ با اعداد؛ دیدن فقط سفارش خود؛ لغو؛ شروع پرداخت؛ simulate با DEBUG خاموش ← ۴۰۴؛ جریان کامل موفق (از سبد تا سفارش paid و سبد تازه)؛ پرداخت ناموفق و تلاش دوباره؛ تمام‌شدن موجودی قبل از پرداخت. | `APITestCase` |
+| ۹ | (کد جدیدی نیست) | بررسی نهایی | ۶۶ تست روی PostgreSQL ۱۶ واقعی با تنظیمات خود پروژه پاس شد؛ آزمایش رقابت: دو پرداخت همزمان برای آخرین کالا، ۶ بار تکرار، هر بار دقیقاً یکی `paid` و دیگری `insufficient_stock` و موجودی نهایی `0`؛ جریان دستی با curl و Basic Auth از سبد تا سفارش paid و سبد خالی. | — |
+
+
+## 10. Manual test checklist (Postman / curl)
+
+Use a normal user created in admin and Basic Auth (username + password) for orders/payments. For guest requests add the header `X-Guest-Token: any-random-text` (max 64 characters).
+
+1. Guest adds a product: `POST /api/cart/items/` `{"product_id": 1, "quantity": 2}` -> 201 and the cart with total.
+2. Same request again -> quantity becomes 4 (one row, not two).
+3. Ask for more than the stock -> 409 with `requested` and `available`; the cart is unchanged.
+4. `PATCH /api/cart/items/1/` `{"quantity": 1}` -> quantity becomes exactly 1; `DELETE /api/cart/items/1/` -> row removed.
+5. In admin set the product stock to 0, then `GET /api/cart/` -> the item disappears and appears in `removed_items`.
+6. Guest adds items, then log in as the user and call `POST /api/cart/merge/` with the same guest header -> quantities are summed, guest cart becomes `merged`.
+7. Logged in: `POST /api/orders/` (checkout) -> 201, `pending_payment`; again -> 200 and the same order id.
+8. Change the product price in admin -> the order keeps the old `unit_price`; the cart shows the new price.
+9. `POST /api/orders/<id>/pay/` -> payment `pending` with the order total.
+10. `POST /api/payments/<pid>/simulate/` `{"result": "failure", "reason": "test"}` -> payment `failed`; cart still active, order still `pending_payment`, stock unchanged.
+11. Pay again (new payment), simulate `{"result": "success"}` -> order `paid`, stock reduced, `GET /api/cart/` is empty, and the next `POST /api/cart/items/` creates a new cart.
+12. Cancel a pending order: `POST /api/orders/<id>/cancel/` -> `cancelled`; a second cancel -> 409.
+13. Another user asking for your order id gets 404.
+
