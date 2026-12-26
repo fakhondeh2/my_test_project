@@ -15,7 +15,9 @@ from .exceptions import (
     EmptyCartError,
     InvalidOrderStateError,
     OrderError,
+    OrderExpiredError,
     OrderNotFoundError,
+    OrderUnchangedError,
 )
 from .serializers import OrderSerializer
 
@@ -25,6 +27,8 @@ ERROR_STATUS = {
     EmptyCartError: status.HTTP_400_BAD_REQUEST,
     OrderNotFoundError: status.HTTP_404_NOT_FOUND,
     InvalidOrderStateError: status.HTTP_409_CONFLICT,
+    OrderUnchangedError: status.HTTP_409_CONFLICT,
+    OrderExpiredError: status.HTTP_409_CONFLICT,
 }
 
 
@@ -44,6 +48,7 @@ class OrderListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        services.expire_overdue_orders(user=request.user)  # سفارش‌های دیرشده expired شوند
         orders = selectors.list_user_orders(request.user).prefetch_related("items")
         return Response(OrderSerializer(orders, many=True).data)
 
@@ -52,15 +57,14 @@ class OrderListCreateView(APIView):
             result = services.create_order_from_cart(user=request.user)
         except (CartError, OrderError) as exc:
             return error_response(exc)
-        # created=False یعنی سفارش در انتظار پرداخت از قبل بود و فقط به‌روز شد
-        code = status.HTTP_201_CREATED if result["created"] else status.HTTP_200_OK
+        # replaced_order_id: اگر سبد عوض شده بود، شماره‌ی سفارش قبلیِ لغوشده؛ وگرنه None
         return Response(
             {
                 "order": OrderSerializer(result["order"]).data,
-                "created": result["created"],
+                "replaced_order_id": result["replaced_order_id"],
                 "removed_cart_items": result["removed_cart_items"],
             },
-            status=code,
+            status=status.HTTP_201_CREATED,
         )
 
 
@@ -70,6 +74,7 @@ class OrderDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, order_id):
+        services.expire_overdue_orders(user=request.user)
         order = selectors.get_user_order(order_id=order_id, user=request.user)
         if order is None:
             return error_response(OrderNotFoundError(f"Order {order_id} not found."))

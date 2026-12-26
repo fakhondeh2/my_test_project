@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from cart.exceptions import CartError
 from orders.exceptions import OrderError
+from orders import services as order_services
 from orders.serializers import OrderSerializer
 from orders.views import ERROR_STATUS as ORDER_ERROR_STATUS
 from orders.views import error_response
@@ -42,6 +43,7 @@ class PayOrderView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, order_id):
+        order_services.expire_overdue_orders(user=request.user)  # انقضا بیرون از transaction ذخیره شود
         try:
             payment = services.initiate_payment(order_id=order_id, user=request.user)
         except HANDLED_ERRORS as exc:

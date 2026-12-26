@@ -1,7 +1,9 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 
 from cart import selectors as cart_selectors
 from cart import services as cart_services
@@ -9,7 +11,7 @@ from cart.exceptions import InsufficientStockError
 from cart.models import Cart
 from catalog.models import Product
 from orders import services as order_services
-from orders.exceptions import OrderNotFoundError
+from orders.exceptions import OrderExpiredError, OrderNotFoundError
 from orders.models import Order
 
 from . import services
@@ -54,13 +56,25 @@ class InitiatePaymentTests(PaymentTestBase):
         self.assertEqual(first.pk, second.pk)
         self.assertEqual(Payment.objects.count(), 1)
 
-    def test_amount_follows_order_if_order_was_refreshed(self):
-        payment = services.initiate_payment(order_id=self.order.pk, user=self.user)
+    def test_changed_cart_makes_old_order_unpayable_and_new_order_payable(self):
+        old_payment = services.initiate_payment(order_id=self.order.pk, user=self.user)
         cart_services.add_item(product_id=self.p2.pk, quantity=1, user=self.user)  # سبد عوض شد
-        order_services.create_order_from_cart(user=self.user)  # همان سفارش به‌روز می‌شود
-        same = services.initiate_payment(order_id=self.order.pk, user=self.user)
-        self.assertEqual(same.pk, payment.pk)
-        self.assertEqual(same.amount, Decimal("30.00"))
+        new_order = order_services.create_order_from_cart(user=self.user)["order"]  # قبلی cancelled می‌شود
+
+        with self.assertRaises(OrderNotPayableError):
+            services.initiate_payment(order_id=self.order.pk, user=self.user)
+        # پرداخت باز سفارش لغوشده هم دیگر نمی‌تواند موفق شود
+        with self.assertRaises(OrderNotPayableError):
+            services.finalize_payment_and_order(payment_id=old_payment.pk, verified_amount=old_payment.amount)
+
+        new_payment = services.initiate_payment(order_id=new_order.pk, user=self.user)
+        self.assertEqual(new_payment.amount, Decimal("30.00"))
+
+    def test_expired_order_cannot_be_paid(self):
+        Order.objects.filter(pk=self.order.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
+        with self.assertRaises(OrderExpiredError):
+            services.initiate_payment(order_id=self.order.pk, user=self.user)
+        self.assertEqual(Payment.objects.count(), 0)
 
     def test_other_users_order_and_unpayable_order(self):
         with self.assertRaises(OrderNotFoundError):
@@ -134,6 +148,16 @@ class SuccessfulPaymentTests(PaymentTestBase):
         self.assertEqual(Cart.objects.get().status, Cart.Status.ACTIVE)
         self.payment.refresh_from_db()
         self.assertEqual(self.payment.status, Payment.Status.PENDING)
+
+    def test_success_after_deadline_is_rejected_and_nothing_changes(self):
+        payment = services.initiate_payment(order_id=self.order.pk, user=self.user)
+        Order.objects.filter(pk=self.order.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
+        with self.assertRaises(OrderExpiredError):
+            services.finalize_payment_and_order(payment_id=payment.pk, verified_amount=payment.amount)
+        self.assertEqual(self.stock(self.p1), 5)
+        self.assertEqual(Cart.objects.get().status, Cart.Status.ACTIVE)
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.PENDING)
 
 
 class UnsuccessfulPaymentTests(PaymentTestBase):

@@ -12,6 +12,6 @@ class OrderItemInline(admin.TabularInline):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "status", "total_amount", "created_at")
+    list_display = ("id", "user", "status", "total_amount", "expires_at", "created_at")
     list_filter = ("status",)
     inlines = [OrderItemInline]

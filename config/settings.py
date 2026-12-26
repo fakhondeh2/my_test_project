@@ -139,3 +139,7 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+
+# مهلت پرداخت سفارش (دقیقه). بعد از این مدت، سفارش «در انتظار پرداخت» منقضی (expired) می‌شود.
+ORDER_PAYMENT_TIMEOUT_MINUTES = 30

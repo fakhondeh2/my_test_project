@@ -1,6 +1,8 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from cart import services as cart_services
@@ -31,25 +33,47 @@ class OrderApiTests(APITestCase):
         self.assertIn(self.client.post(ORDERS).status_code, (401, 403))
         self.assertIn(self.client.get(ORDERS).status_code, (401, 403))
 
-    def test_checkout_creates_order_and_second_call_reuses_it(self):
+    def test_checkout_creates_order(self):
         self.fill_cart()
         self.client.force_authenticate(self.user)
 
         first = self.client.post(ORDERS)
         self.assertEqual(first.status_code, 201)
-        self.assertTrue(first.data["created"])
+        self.assertIsNone(first.data["replaced_order_id"])
         order = first.data["order"]
         self.assertEqual(order["status"], "pending_payment")
+        self.assertIsNotNone(order["expires_at"])
         self.assertEqual(order["total_amount"], "27.75")
         self.assertEqual(len(order["items"]), 2)
         self.assertEqual(order["items"][0]["unit_price"], "10.50")
         self.assertEqual(order["items"][0]["line_total"], "21.00")
 
-        second = self.client.post(ORDERS)
-        self.assertEqual(second.status_code, 200)
-        self.assertFalse(second.data["created"])
-        self.assertEqual(second.data["order"]["id"], order["id"])
+    def test_same_cart_again_is_409_and_changed_cart_replaces_order(self):
+        self.fill_cart()
+        self.client.force_authenticate(self.user)
+        first = self.client.post(ORDERS).data["order"]
+
+        again = self.client.post(ORDERS)  # سبد عوض نشده
+        self.assertEqual(again.status_code, 409)
+        self.assertEqual(again.data["error"], "OrderUnchangedError")
         self.assertEqual(Order.objects.count(), 1)
+
+        cart_services.add_item(product_id=self.p1.pk, quantity=1, user=self.user)  # سبد عوض شد
+        changed = self.client.post(ORDERS)
+        self.assertEqual(changed.status_code, 201)
+        self.assertEqual(changed.data["replaced_order_id"], first["id"])
+        self.assertNotEqual(changed.data["order"]["id"], first["id"])
+        self.assertEqual(self.client.get(f"{ORDERS}{first['id']}/").data["status"], "cancelled")
+
+    def test_overdue_order_shows_as_expired_in_list_and_detail(self):
+        self.fill_cart()
+        self.client.force_authenticate(self.user)
+        order_id = self.client.post(ORDERS).data["order"]["id"]
+        Order.objects.filter(pk=order_id).update(expires_at=timezone.now() - timedelta(seconds=1))
+
+        self.assertEqual(self.client.get(f"{ORDERS}{order_id}/").data["status"], "expired")
+        self.assertEqual(self.client.get(ORDERS).data[0]["status"], "expired")
+        self.assertEqual(self.client.post(f"{ORDERS}{order_id}/cancel/").status_code, 409)
 
     def test_checkout_empty_cart_is_400(self):
         self.client.force_authenticate(self.user)

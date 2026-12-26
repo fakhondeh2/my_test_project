@@ -15,7 +15,7 @@ from cart import services as cart_services
 from cart.exceptions import InsufficientStockError
 from catalog.models import Product
 from orders import selectors as order_selectors
-from orders.exceptions import OrderNotFoundError
+from orders.exceptions import OrderExpiredError, OrderNotFoundError
 from orders.models import Order
 
 from . import selectors
@@ -38,17 +38,15 @@ def initiate_payment(*, order_id, user, provider="fake"):
     order = order_selectors.get_user_order(order_id=order_id, user=user)
     if order is None:
         raise OrderNotFoundError(f"Order {order_id} not found.")
+    if order.is_expired:
+        raise OrderExpiredError(order.pk)
     if order.status != Order.Status.PENDING_PAYMENT:
         raise OrderNotPayableError(f"Order {order.pk} is '{order.status}', it cannot be paid.")
 
     payment = selectors.get_pending_payment_for_order(order)
     if payment is None:
         return Payment.objects.create(order=order, provider=provider, amount=order.total_amount)
-
-    # ممکن است بعد از شروع پرداخت، سفارش دوباره checkout شده و مبلغش عوض شده باشد
-    if payment.amount != order.total_amount:
-        payment.amount = order.total_amount
-        payment.save(update_fields=["amount", "updated_at"])
+    # سفارش دیگر عوض نمی‌شود (سبد عوض شود، سفارش جدید ساخته می‌شود)؛ پس مبلغ پرداخت هم ثابت است
     return payment
 
 
@@ -92,6 +90,9 @@ def finalize_payment_and_order(*, payment_id, verified_amount):
         return {"payment": payment, "order": order, "already_paid": True}
     if payment.status != Payment.Status.PENDING:
         raise InvalidPaymentStateError(f"Payment {payment.pk} is '{payment.status}', expected 'pending'.")
+    # بعد از انقضا پرداخت موفق پذیرفته نمی‌شود. (در پروژه‌ی واقعی اینجا باید بازپرداخت انجام شود.)
+    if order.is_expired:
+        raise OrderExpiredError(order.pk)
     if order.status != Order.Status.PENDING_PAYMENT:
         raise OrderNotPayableError(f"Order {order.pk} is '{order.status}', it cannot be paid.")
 

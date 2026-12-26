@@ -1,7 +1,9 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from cart.models import Cart
@@ -44,6 +46,12 @@ class PaymentApiTests(APITestCase):
         self.client.force_authenticate(self.user)
         self.client.post(f"/api/orders/{self.order_id}/cancel/")
         self.assertEqual(self.pay().status_code, 409)
+
+    def test_pay_expired_order_is_409(self):
+        Order.objects.filter(pk=self.order_id).update(expires_at=timezone.now() - timedelta(seconds=1))
+        response = self.pay()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(Order.objects.get().status, Order.Status.EXPIRED)  # انقضا ذخیره شد
 
     def test_pay_requires_login(self):
         self.client.force_authenticate(None)

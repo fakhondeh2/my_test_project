@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 
 class Order(models.Model):
@@ -14,6 +15,7 @@ class Order(models.Model):
         PENDING_PAYMENT = "pending_payment", "Pending payment"  # در انتظار پرداخت
         PAID = "paid", "Paid"                                   # پرداخت موفق
         CANCELLED = "cancelled", "Cancelled"                    # لغو شده
+        EXPIRED = "expired", "Expired"                          # مهلت پرداخت تمام شد
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="orders")
     # سبدی که این سفارش از روی آن ساخته شد. اگر سبد حذف شد، سفارش می‌ماند (SET_NULL)
@@ -24,6 +26,8 @@ class Order(models.Model):
     total_amount = models.DecimalField(max_digits=14, decimal_places=2)
     paid_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
+    # زمان انقضای مهلت پرداخت. برای سفارش‌های قدیمی (قبل از این قابلیت) خالی است = بدون انقضا
+    expires_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -38,6 +42,17 @@ class Order(models.Model):
             ),
             models.CheckConstraint(condition=Q(total_amount__gte=0), name="order_total_gte_0"),
         ]
+
+    @property
+    def is_expired(self):
+        """سفارش منقضی است: یا وضعیتش expired شده، یا هنوز pending ولی زمانش گذشته."""
+        if self.status == self.Status.EXPIRED:
+            return True
+        return (
+            self.status == self.Status.PENDING_PAYMENT
+            and self.expires_at is not None
+            and self.expires_at <= timezone.now()
+        )
 
     def __str__(self):
         return f"Order#{self.pk} ({self.status})"

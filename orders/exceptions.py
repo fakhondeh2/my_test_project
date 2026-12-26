@@ -18,3 +18,19 @@ class InvalidOrderStateError(OrderError):
         self.order_id = order_id
         self.status = status
         self.expected = expected
+
+
+class OrderUnchangedError(OrderError):
+    """سفارش در انتظار پرداخت همین سبد از قبل هست و محتوای سبد عوض نشده است."""
+
+    def __init__(self, order_id):
+        super().__init__(f"Order {order_id} already matches the current cart; pay it or change the cart.")
+        self.order_id = order_id
+
+
+class OrderExpiredError(OrderError):
+    """مهلت پرداخت این سفارش تمام شده است."""
+
+    def __init__(self, order_id):
+        super().__init__(f"Order {order_id} has expired; please place a new order.")
+        self.order_id = order_id
